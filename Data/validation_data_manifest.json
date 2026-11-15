@@ -1,0 +1,62 @@
+{
+  "dataset": "UCI Occupancy Detection",
+  "landing_page": "https://archive.ics.uci.edu/dataset/357/occupancy+detection",
+  "archive_url": "https://archive.ics.uci.edu/static/public/357/occupancy+detection.zip",
+  "license": "CC BY 4.0",
+  "archive_sha256": "4ae3f46aa98eedff564a9f6924d1635173e2fd2c816004342a9be93076d3a81a",
+  "original_file": "datatraining.txt",
+  "original_file_sha256": "b2c4d0ce2b9e4e453c476f7125ef31aeec2d1f5c7f5572d0e80de3df6521ab56",
+  "development_cutoff": "2015-02-09 00:00:00",
+  "timestamp_timezone": "Unspecified in source; original timestamp strings retained.",
+  "transformations": [
+    "Parse the source as comma-separated fields and add the missing row_id header.",
+    "Write UTF-8 CSV with LF line endings, preserving source field values and row order.",
+    "Split the training file by timestamp and separate the later test features from labels."
+  ],
+  "files": {
+    "Data/Prepared/datatraining_fit.csv": {
+      "source": "datatraining.txt",
+      "role": "Development fitting, before the cutoff.",
+      "columns": [
+        "row_id",
+        "date",
+        "Temperature",
+        "Humidity",
+        "Light",
+        "CO2",
+        "HumidityRatio",
+        "Occupancy"
+      ],
+      "rows": 6129,
+      "first_timestamp": "2015-02-04 17:51:00",
+      "last_timestamp": "2015-02-08 23:58:59",
+      "sha256": "08f538d3dc14cdfe75adba196b1fd4aa2b2c51385f896af78426c23ea0904dbe",
+      "label_counts": {
+        "0": 4988,
+        "1": 1141
+      }
+    },
+    "Data/Prepared/datatraining_validation.csv": {
+      "source": "datatraining.txt",
+      "role": "Development validation, at or after the cutoff.",
+      "columns": [
+        "row_id",
+        "date",
+        "Temperature",
+        "Humidity",
+        "Light",
+        "CO2",
+        "HumidityRatio",
+        "Occupancy"
+      ],
+      "rows": 2014,
+      "first_timestamp": "2015-02-09 00:00:00",
+      "last_timestamp": "2015-02-10 09:33:00",
+      "sha256": "f570564902e3adb50b21e9bed6764a08f62e2a8ddf57e1c40fb11987fbef104d",
+      "label_counts": {
+        "0": 1426,
+        "1": 588
+      }
+    }
+  }
+}
