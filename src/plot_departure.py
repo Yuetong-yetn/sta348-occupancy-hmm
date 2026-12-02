@@ -1,4 +1,4 @@
-"""Figure: the departure error on 2015-02-09. Run from the Data/ folder of the team package."""
+"""Figure: the departure error on 2015-02-09. Run from the src/ folder of the team package."""
 import sys, io, contextlib
 from datetime import datetime
 from pathlib import Path
@@ -32,4 +32,4 @@ a2.axhline(.5, color="0.5", ls=":", lw=1); a2.set_ylim(-.05, 1.05); a2.set_ylabe
 a2.legend(loc="center right", frameon=False, fontsize=9, ncols=1)
 a2.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M")); a2.set_xlabel("2015-02-09 (validation data)")
 fig.suptitle("After people leave, CO$_2$ stays high: every method keeps saying 'occupied' for about 50 minutes", fontsize=11)
-fig.savefig(Path(sys.path[0]) / "departure_error.png", dpi=200)
+fig.savefig(Path(__file__).resolve().parents[1] / "figures" / "departure_error.png", dpi=200)

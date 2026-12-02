@@ -4,7 +4,7 @@ from math import exp, log, pi, sqrt
 from pathlib import Path
 from statistics import covariance, mean, stdev
 
-prepared_dir = Path(__file__).resolve().parent / "Prepared"
+prepared_dir = Path(__file__).resolve().parents[1] / "data"
 features = ["Temperature", "Light", "CO2"]
 
 with (prepared_dir / "datatraining_fit.csv").open(encoding="utf-8", newline="") as file:

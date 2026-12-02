@@ -14,7 +14,7 @@
     "Split the training file by timestamp and separate the later test features from labels."
   ],
   "files": {
-    "Data/Prepared/datatraining_fit.csv": {
+    "data/datatraining_fit.csv": {
       "source": "datatraining.txt",
       "role": "Development fitting, before the cutoff.",
       "columns": [
@@ -36,7 +36,7 @@
         "1": 1141
       }
     },
-    "Data/Prepared/datatraining_validation.csv": {
+    "data/datatraining_validation.csv": {
       "source": "datatraining.txt",
       "role": "Development validation, at or after the cutoff.",
       "columns": [

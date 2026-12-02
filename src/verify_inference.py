@@ -1,4 +1,4 @@
-"""Inference checks: run from the Data/ folder of the team package (next to practice_standardization.py)."""
+"""Inference checks: run from the src/ folder of the team package (next to practice_standardization.py)."""
 import sys, io, contextlib, itertools, random
 from pathlib import Path
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parent))

@@ -38,7 +38,7 @@ Each method is run with all three sensors and with temperature and CO₂ only. M
 | Final fit | All of `datatraining.txt` | 8,143 | 2015-02-04 to 2015-02-10 |
 | Later test | `datatest2.txt` | 9,752 | 2015-02-11 to 2015-02-18 |
 
-Details of the split and file checksums are in [`Data/validation_data_manifest.json`](Data/validation_data_manifest.json).
+Details of the split and file checksums are in [`data/validation_data_manifest.json`](data/validation_data_manifest.json).
 
 ## Project structure
 
@@ -46,22 +46,26 @@ Details of the split and file checksums are in [`Data/validation_data_manifest.j
 .
 ├── README.md                          Project overview (this file)
 ├── midterm_presentation.md            Midterm progress: model, theory, results, next steps
-└── Data/
-    ├── README.md                      Details of the validation run
-    ├── practice_standardization.py    Fits the models and prints validation scores
-    ├── plot_validation_timeline.py    Plots predictions around the first arrival
-    ├── verify_inference.py            Checks the inference code and analyses errors
-    ├── plot_departure.py              Plots the largest error (a departure)
-    ├── hmm_occupancy.py               Gaussian occupancy model and HMM inference
-    ├── run_final_test.py              Reproduces the validation and later test comparisons
-    ├── requirements-final-test.txt    Dependencies for the later test
-    ├── validation_probability_timeline.png
-    ├── departure_error.png
-    ├── validation_data_manifest.json  Data source, split and checksums
-    └── Prepared/
-        ├── datatraining_fit.csv
-        └── datatraining_validation.csv
+├── requirements-final-test.txt        Dependencies for the later test
+├── src/
+│   ├── practice_standardization.py    Fits the models and prints validation scores
+│   ├── plot_validation_timeline.py    Plots predictions around the first arrival
+│   ├── verify_inference.py            Checks the inference code and analyses errors
+│   ├── plot_departure.py              Plots the largest error (a departure)
+│   ├── hmm_occupancy.py               Gaussian occupancy model and HMM inference
+│   └── run_final_test.py              Reproduces the validation and later test comparisons
+├── data/
+│   ├── datatraining_fit.csv           Development fitting split
+│   ├── datatraining_validation.csv    Development validation split
+│   └── validation_data_manifest.json  Data source, split and checksums
+├── figures/
+│   ├── validation_probability_timeline.png
+│   └── departure_error.png
+└── docs/
+    └── validation_run.md              Details of the validation run
 ```
+
+The plotting scripts write their figures to `figures/`. `run_final_test.py` writes to `results_final/` (git-ignored).
 
 ## Getting started
 
@@ -70,10 +74,10 @@ Requires Python 3.10 or later. The model scripts use only the standard library; 
 ```bash
 python -m pip install matplotlib
 
-python Data/practice_standardization.py   # fit models, print validation scores
-python Data/plot_validation_timeline.py   # arrival timeline figure
-python Data/verify_inference.py           # code checks, error breakdown, lag sweep
-python Data/plot_departure.py              # departure error figure
+python src/practice_standardization.py   # fit models, print validation scores
+python src/plot_validation_timeline.py   # arrival timeline figure
+python src/verify_inference.py           # code checks, error breakdown, lag sweep
+python src/plot_departure.py             # departure error figure
 ```
 
 Run the commands from the project root. On Windows, use `py` in place of `python`.
@@ -83,8 +87,8 @@ Run the commands from the project root. On Windows, use `py` in place of `python
 From the repository root, install the evaluation dependencies and run the comparison.
 
 ```bash
-python -m pip install -r Data/requirements-final-test.txt
-python Data/run_final_test.py
+python -m pip install -r requirements-final-test.txt
+python src/run_final_test.py
 ```
 
 The script downloads the [UCI Occupancy Detection ZIP](https://archive.ics.uci.edu/static/public/357/occupancy+detection.zip) and verifies its SHA-256 checksum. To use a local copy of the same ZIP, pass `--uci-zip /path/to/occupancy+detection.zip`. The two development CSVs are already in the repository.

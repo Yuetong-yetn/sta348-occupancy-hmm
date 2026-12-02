@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt
 
 
 PROJECT = Path(__file__).resolve().parents[1]
-DATA = PROJECT / "Data"
+DATA = PROJECT / "data"
 UCI_URL = "https://archive.ics.uci.edu/static/public/357/occupancy+detection.zip"
 UCI_SHA256 = "4ae3f46aa98eedff564a9f6924d1635173e2fd2c816004342a9be93076d3a81a"
 UCI_COLUMNS = ["row_id", "date", "Temperature", "Humidity", "Light", "CO2", "HumidityRatio", "Occupancy"]
@@ -231,8 +231,8 @@ def main(output, uci_zip):
     brute_error = hmm.brute_check()
     assert brute_error < 1e-12
 
-    fit_csv = DATA / "Prepared" / "datatraining_fit.csv"
-    val_csv = DATA / "Prepared" / "datatraining_validation.csv"
+    fit_csv = DATA / "datatraining_fit.csv"
+    val_csv = DATA / "datatraining_validation.csv"
     development_fit = validate_sequence(pd.read_csv(fit_csv, parse_dates=["date"]), 6129, labelled=True)
     validation = validate_sequence(pd.read_csv(val_csv, parse_dates=["date"]), 2014, labelled=True)
     with open_uci_archive(uci_zip) as archive:
@@ -264,7 +264,7 @@ def main(output, uci_zip):
     meta = {
         "uci_archive": {"url": UCI_URL, "sha256": UCI_SHA256},
         "input_sha256": {path.relative_to(PROJECT).as_posix(): sha256(path) for path in (fit_csv, val_csv)},
-        "hmm_occupancy_py_sha256": sha256(DATA / "hmm_occupancy.py"),
+        "hmm_occupancy_py_sha256": sha256(PROJECT / "src" / "hmm_occupancy.py"),
         "runtime": {"python": sys.version.split()[0], "numpy": np.__version__, "pandas": pd.__version__, "matplotlib": matplotlib.__version__},
         "forecasting_uses_test_labels": False, "evaluated_methods": METHODS,
         "threshold": THRESHOLD, "train_rows": len(full_fit), "test_rows": len(test), "common_test_targets": 9742,

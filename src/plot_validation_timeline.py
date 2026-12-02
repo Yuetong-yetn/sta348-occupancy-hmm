@@ -41,7 +41,7 @@ ax.set_yticks([0, 0.25, 0.5, 0.75, 1])
 ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
 ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncols=4, frameon=False)
 
-output = prepared_dir.parent / "validation_probability_timeline.png"
+output = prepared_dir.parent / "figures" / "validation_probability_timeline.png"
 fig.savefig(output, dpi=220)
 plt.close(fig)
 print(f"Entry time: {times[radius]:%Y-%m-%d %H:%M:%S}")
