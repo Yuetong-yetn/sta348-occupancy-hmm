@@ -45,7 +45,6 @@ Details of the split and file checksums are in [`data/validation_data_manifest.j
 ```
 .
 ├── README.md                          Project overview (this file)
-├── midterm_presentation.md            Midterm progress: model, theory, results, next steps
 ├── requirements-final-test.txt        Dependencies for the later test
 ├── src/
 │   ├── practice_standardization.py    Fits the models and prints validation scores
@@ -109,8 +108,6 @@ Validation results with temperature, light and CO₂ (2,011 shared minutes):
 - **Waiting helps up to about 5 minutes,** then stops improving (lag 0 → 0.0310, lag 5 → 0.0300, lag 10 → 0.0300).
 - **Waiting helps most when people arrive.** One minute after an arrival, deciding now gives 5%; waiting 3 minutes gives 69%.
 - **The largest error is a departure.** After people leave and switch off the lights, CO₂ stays high, and every method says "occupied" for 52 minutes.
-
-See [`midterm_presentation.md`](midterm_presentation.md) for details.
 
 On the later test, with light, lag 3 lowered the Brier score from 0.007654 for GDA to 0.007332 and made 74 errors instead of 78. Without light, GDA gave the lowest Brier score (0.169599). HMM Brier loss rose from 0.211807 for filtering to 0.215277 for lag 10.
 
