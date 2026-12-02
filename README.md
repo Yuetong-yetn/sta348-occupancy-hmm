@@ -132,18 +132,6 @@ Validation results with temperature, light and CO₂ (2,011 shared minutes):
 
 On the later test, with light, lag 3 lowered the Brier score from 0.007654 for GDA to 0.007332 and made 74 errors instead of 78. Without light, GDA gave the lowest Brier score (0.169599). HMM Brier loss rose from 0.211807 for filtering to 0.215277 for lag 10.
 
-## Status
-
-- [x] Data split, standardisation and model fitting
-- [x] Current-reading, decide-now and wait-3-minutes methods
-- [x] Verification of the inference code
-- [x] Error analysis and first figures
-- [x] Temperature + CO₂ only comparison
-- [x] Full comparison over L = 0, 1, 3, 5, 10 and around arrivals and departures
-- [ ] Ventilation rule: switch on fast, switch off after waiting
-- [x] Later test results on `datatest2.txt`
-- [ ] Report (R Markdown) and presentation
-
 ## References
 
 1. L. R. Rabiner, "A tutorial on hidden Markov models and selected applications in speech recognition," *Proceedings of the IEEE*, vol. 77, no. 2, pp. 257–286, Feb. 1989, doi: 10.1109/5.18626.
