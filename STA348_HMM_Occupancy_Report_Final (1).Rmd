@@ -1,0 +1,988 @@
+---
+title: "Decide Now or Wait? Filtering and Fixed-Lag Smoothing in a Hidden Markov Model for Room Occupancy"
+author: "Yizhan Ma and Yuetong Guo"
+date: "1 December 2026"
+subtitle: "STA348H5F Introduction to Stochastic Processes"
+output:
+  pdf_document:
+    number_sections: true
+    latex_engine: pdflatex
+geometry: margin=0.95in
+spacing: double
+header-includes:
+- \usepackage{fancyhdr}
+- \pagestyle{fancy}
+- \fancyhead[L]{HMM Room Occupancy}
+- \fancyfoot[C]{}
+- \fancyfoot[R]{\thepage}
+- \usepackage{setspace}
+- \doublespacing
+- \usepackage{amsmath,amssymb,amsthm}
+- \newtheorem{proposition}{Proposition}
+- \usepackage{fvextra}
+- \usepackage{float}
+- \floatplacement{figure}{H}
+- \setcounter{tocdepth}{1}
+- \DeclareUnicodeCharacter{2082}{\textsubscript{2}}
+- \usepackage{etoolbox}
+- \AtBeginEnvironment{longtable}{\singlespacing}
+- \AtBeginEnvironment{Shaded}{\singlespacing}
+- \fancyhead[R]{}
+- \DefineVerbatimEnvironment{Highlighting}{Verbatim}{fontsize=\footnotesize,baselinestretch=0.96,breaklines,breakanywhere,commandchars=\\\{\}}
+---
+
+```{=tex}
+\newpage
+\tableofcontents
+\newpage
+```
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+\newpage
+
+# Introduction
+
+Ventilation and lighting in an office should respond to whether the room is occupied, yet occupancy is rarely measured directly. Cheap sensors measure it indirectly: light rises when lamps are switched on, CO$_2$ accumulates while people breathe, and temperature drifts upward. A hidden Markov model (HMM)^1,2^ suits this setting: the occupancy state forms a Markov chain, and each minute's sensor vector is drawn from a distribution that depends on the current state.
+
+The office data used here were introduced by Candanedo and Feldheim,^3^ who classified each reading separately and reported test accuracies between 95% and 99% for linear discriminant analysis, classification trees and random forests. Using temperature alone, their linear discriminant model still reached 85% and 83% on the two test sets. Candanedo et al.^4^ later fitted HMMs to the same office data and applied the method to a low-energy residential building.
+
+The project asks one question. *Should an occupancy estimate be issued as soon as a reading arrives, or is it worth waiting for a few more readings?* Filtering uses all readings up to the current minute. Fixed-lag smoothing waits $L$ further readings and then revises the estimate for the same minute. Waiting adds later observations and delays each estimate. Its value depends on how informative those observations are under the fitted model.
+
+The UCI Occupancy Detection data^5^ cover one office, and their occupancy labels come from time-stamped photographs. We derive the filtering and fixed-lag recursions and check them by enumerating state paths. We compare Gaussian discriminant analysis (GDA), filtering, lags 1, 3, 5 and 10, and full smoothing. We run the comparison with and without light on a development validation period and a later test period.
+
+# Review of the Topic
+
+## Markov chains
+
+Let $X_t \in \{0, 1\}$ denote the state at minute $t$, with 0 for vacant and 1 for occupied. The chain is Markov with transition matrix $A$ if
+$$P(X_{t+1} = j \mid X_t = i, X_{t-1}, \dots, X_1) = A_{ij}.$$
+Write $a = A_{01}$ for the arrival probability and $b = A_{10}$ for the departure probability. The stationary distribution $\rho$ solves $\rho_0 a = \rho_1 b$, so $\rho_1 = a / (a + b)$. The eigenvalues of $A$ are $1$ and $1 - a - b$, and the second eigenvalue controls how fast the chain forgets its starting state: after $k$ steps, the influence of the initial state is multiplied by $(1-a-b)^k$.
+
+An occupied spell ends each minute with probability $b$, independently of how long it has lasted. Its length $K$ is therefore geometric,
+$$P(K = k) = (1 - b)^{k-1} b, \qquad E[K] = 1/b,$$
+and similarly a vacant spell has mean $1/a$. Offices, with meetings of typical lengths, may violate this; HMMs with explicit state-duration densities^1^ relax the assumption.
+
+## Hidden Markov models
+
+An HMM adds observations $x_1, \dots, x_n$ to the chain under two assumptions:
+
+(A1) The state sequence is a Markov chain with initial distribution $\pi$ and transition matrix $A$.
+
+(A2) given the whole state path, the readings are independent, and $x_t$ depends only on $X_t$ through the emission density $b_j(x)$ of $x_t$ given $X_t = j$.
+
+Together, (A1) and (A2) give the joint density of a state path $s_{1:n}$ and the readings:
+\begin{align}
+\label{eq:joint}
+p(s_{1:n}, x_{1:n}) = \pi_{s_1} b_{s_1}(x_1) \prod_{t=2}^{n} A_{s_{t-1} s_t}\, b_{s_t}(x_t).
+\end{align}
+
+**Lemma (separation).** For any $t$, $x_{1:t}$ and $x_{t+1:n}$ are conditionally independent given $X_t$.
+
+*Proof.* Fix $s_t = i$ and split the product in (\ref{eq:joint}) at minute $t$. The factors for minutes $1, \dots, t$ involve only $s_{1:t}$ and $x_{1:t}$, and the factors for minutes $t+1, \dots, n$ involve only $s_{t:n}$ and $x_{t+1:n}$. The two groups share only $s_t$. Summing over $s_{1:t-1}$ and $s_{t+1:n}$ therefore gives $p(x_{1:n}, X_t = i) = p(x_{1:t}, X_t = i)\, p(x_{t+1:n} \mid X_t = i)$. $\square$
+
+The lemma lets us combine past and future evidence by multiplying the corresponding factors.
+
+## Gaussian emissions and the memoryless classifier
+
+We standardise each sensor using the mean and sample standard deviation of its fitting data. In each state the reading vector is multivariate Gaussian,
+$$\log b_j(x) = -\tfrac{1}{2}\left( d \log 2\pi + \log|\Sigma_j| + D_j^2(x) \right), \qquad D_j^2(x) = (x - \mu_j)^\top \Sigma_j^{-1} (x - \mu_j),$$
+where $d$ is the number of sensors and $D_j^2$ is the squared Mahalanobis distance from the state's centre. We evaluate these densities on the log scale for numerical stability. We compute $D_j^2$ and $\log|\Sigma_j|$ from the Cholesky factor $\Sigma_j = LL^\top$, using $\log|\Sigma_j| = 2\sum_k \log L_{kk}$.
+
+Ignoring time, Bayes' rule with the class frequencies $\pi_c$ as the prior gives
+$$P(X = 1 \mid x) = \frac{\pi_1 b_1(x)}{\pi_0 b_0(x) + \pi_1 b_1(x)}.$$
+Because the two covariance matrices differ, the decision boundary is quadratic in $x$ (quadratic discriminant analysis). We call this the IID GDA classifier. It is equivalent to an HMM with both transition rows equal to $\pi$.
+
+# Inference and Estimation
+
+## Filtering
+
+Let $\alpha_t(j) = P(X_t = j \mid x_{1:t})$ denote the filtering distribution^6^. It is a normalised form of the forward variable in Rabiner's tutorial,^1^ and each minute has two steps:
+\begin{align}
+\label{eq:filter}
+q_t(j) = \sum_i \alpha_{t-1}(i) A_{ij}, \qquad \alpha_t(j) = \frac{q_t(j)\, b_j(x_t)}{\sum_k q_t(k)\, b_k(x_t)}.
+\end{align}
+The initial prediction is $q_1=\pi$. For subsequent targets, the prediction step follows from (A1) and the law of total probability. The update step is Bayes' rule together with (A2): given $X_t$, the reading $x_t$ does not depend on earlier readings. The IID classifier uses the same update with the fixed prior $\pi$ in place of $q_t$, so the only difference between the two methods is memory. The normaliser $c_t = \sum_k q_t(k) b_k(x_t)$ equals $p(x_t \mid x_{1:t-1})$, for the unscaled emissions. The implementation subtracts the largest log emission at each reading before exponentiating, and normalises each step, which plays the role of the usual scaling step.
+
+## Backward messages and smoothing
+
+Define $\beta_t(i) = p(x_{t+1:n} \mid X_t = i)$ with $\beta_n \equiv 1$. Conditioning on $X_{t+1}$ gives
+\begin{align}
+\label{eq:backward}
+\beta_t(i) = \sum_j A_{ij}\, b_j(x_{t+1})\, \beta_{t+1}(j),
+\end{align}
+and by the separation lemma, $P(X_t = i \mid x_{1:n}) \propto \alpha_t(i)\,\beta_t(i)$. This product is the smoothing distribution, computed by the forward–backward algorithm.^1^ Multiplying $\beta_t$ by a constant does not change the normalised product, so we rescale it at each step.
+
+## Fixed-lag smoothing
+
+Full smoothing uses the whole sequence, which is not available in real time. A fixed-lag estimate for minute $t$ waits for $L$ further readings, so it is available at minute $t + L$. Define the truncated messages
+$$r_{t+L}(i) = 1, \qquad r_s(i) = \sum_j A_{ij}\, b_j(x_{s+1})\, r_{s+1}(j), \quad s = t+L-1, \dots, t.$$
+
+\begin{proposition}
+For $s = t+L, \dots, t$, $r_s(i) = p(x_{s+1:t+L} \mid X_s = i)$. Consequently
+$$P(X_t = i \mid x_{1:t+L}) = \frac{\alpha_t(i)\, r_t(i)}{\sum_k \alpha_t(k)\, r_t(k)}.$$
+\end{proposition}
+
+*Proof.* We use downward induction on $s$. At $s = t + L$ there are no readings left to explain, so the probability is $1 = r_{t+L}(i)$. Suppose the claim holds for $s + 1$. Conditioning on $X_{s+1}$,
+$$p(x_{s+1:t+L} \mid X_s = i) = \sum_j A_{ij}\; p(x_{s+1} \mid X_{s+1} = j)\; p(x_{s+2:t+L} \mid X_{s+1} = j) = \sum_j A_{ij}\, b_j(x_{s+1})\, r_{s+1}(j) = r_s(i).$$
+The first equality uses (A1) for the transition and (A2) to factor the readings given $X_{s+1}$. Finally, the separation lemma applied to the sequence $x_{1:t+L}$ gives $P(X_t = i \mid x_{1:t+L}) \propto p(x_{1:t}, X_t = i)\, r_t(i) \propto \alpha_t(i)\, r_t(i)$. $\square$
+
+The choice $L=0$ gives filtering. Full smoothing is recovered at target $t$ by choosing $L=n-t$. In odds form the result reads
+$$\frac{P(X_t = 1 \mid x_{1:t+L})}{P(X_t = 0 \mid x_{1:t+L})} = \frac{\alpha_t(1)}{\alpha_t(0)} \times \frac{r_t(1)}{r_t(0)}.$$
+Waiting therefore multiplies the filtered odds by one *look-ahead factor*, the likelihood ratio of the next $L$ readings. Its effect depends on the future observations and the fitted emission model.
+
+For example, suppose the prediction gives a 20% chance of occupancy (odds 20:80) and the current reading is twice as likely under occupancy. Filtering then gives odds 40:80, or 33%. If the next reading is three times as likely when the room is vacant, the look-ahead factor is 1/3, so the lag-1 odds become 1:6, or 14%. We used this example to check the implementation by hand before the enumeration check in Section 4.2.
+
+## Parameter estimation
+
+With labelled training data, the log of (\ref{eq:joint}) splits into three parts with separate parameters:
+$$\ell = \log \pi_{s_1} + \sum_{i,j} n_{ij} \log A_{ij} + \sum_j \sum_{t:\, s_t = j} \log b_j(x_t),$$
+where $n_{ij}$ counts consecutive pairs $i \to j$. Maximising $\sum_j n_{ij} \log A_{ij}$ subject to $\sum_j A_{ij} = 1$ with a Lagrange multiplier gives $n_{ij} / A_{ij} = \lambda_i$, hence $\hat A_{ij} = n_{ij} / n_{i\cdot}$. We add $0.5$ to each count,
+$$\hat A_{ij} = \frac{n_{ij} + 0.5}{n_{i0} + n_{i1} + 1},$$
+which is the posterior mean under a Dirichlet$(\tfrac12, \tfrac12)$ prior on each row. This keeps every transition probability positive. The Gaussian parameters are the sample mean and covariance within each state, with $10^{-4} I$ added to keep $\Sigma_j$ positive definite. Without labels, the Baum–Welch re-estimation^1^ would replace counts by expected counts.
+
+## Evaluation
+
+For forecasts $p_t$ of the event $y_t \in \{0, 1\}$, the Brier score^7^ is $\frac{1}{m}\sum_t (p_t - y_t)^2$. If the true probability is $q$, the expected score of forecasting $p$ is $(p - q)^2 + q(1-q)$, which is minimised only at $p = q$. The score is therefore strictly proper^8^: it rewards honest probabilities and penalises confident mistakes. We classify occupancy at $p_t\geq 0.5$ and report missed occupied readings and false alarms. Always predicting vacant gives 70.8% accuracy on the full development validation segment, which illustrates the class imbalance.
+
+**Decisions.** Suppose a wrong "off" costs $c_{FN}$ and a wrong "on" costs $c_{FP}$. Given $p_t$, the expected cost of acting "on" is $c_{FP}(1 - p_t)$ and of acting "off" is $c_{FN}\, p_t$, so the Bayes rule acts "on" exactly when
+\begin{align}
+\label{eq:threshold}
+p_t > \tau = \frac{c_{FP}}{c_{FP} + c_{FN}}.
+\end{align}
+With the true conditional probability, this threshold minimises conditional expected cost. At equality the two actions have equal cost. Appendix C evaluates the rule using fitted probabilities.
+
+# Application
+
+## Data and experimental design
+
+The UCI Occupancy Detection data contain approximately one record per minute from one office. We compare temperature, light and CO$_2$ with the same sensor set excluding light. Each condition has its own Gaussian emissions. The transition matrix and class proportions depend only on the training labels.
+
+| Stage | Fit records | Evaluation records | Shared targets for lag comparisons |
+|:--|--:|--:|--:|
+| Development validation | 6,129 | 2,014 | 2,004 |
+| Later test | 8,143 | 9,752 | 9,742 |
+
+: Chronological data split and common scoring targets.
+
+For development, we split `datatraining.txt` at 00:00 on 9 February 2015. Records before the cutoff fit the model, and records from the cutoff onward evaluate it. For the later test, we refit on all records in `datatraining.txt` and evaluate on `datatest2.txt` (11–18 February). Each evaluation sequence starts from the training class proportions. Test labels are matched to predictions by timestamp and row ID for scoring. The last ten readings in each evaluation sequence provide look-ahead, so all methods are scored on the same targets. Full smoothing uses the complete evaluation sequence and is available when the sequence ends. Fixed lag 3 becomes available 179–181 seconds after its target in the later test.
+
+## Fitted transitions and implementation checks
+
+The development fit contains 31 state changes among 6,128 pairs, with counts $(n_{00},n_{01},n_{10},n_{11})=(4972,15,16,1125)$. The complete training sequence contains 40 changes among 8,142 pairs, with counts $(6394,20,20,1708)$. Both estimates imply highly persistent states.
+
+| Training sample | $\hat A_{01}$ | $\hat A_{10}$ | Mean vacant (min) | Mean occupied (min) | Stationary occupied |
+|:--|--:|--:|--:|--:|--:|
+| Development fit | 0.00311 | 0.01445 | 322 | 69 | 17.7% |
+| Full fit | 0.00320 | 0.01186 | 313 | 84 | 21.2% |
+
+: Fitted switching probabilities and state durations implied by the two-state chain.
+
+The forward and fixed-lag recursions matched brute-force enumeration on an eight-reading simulation to within $2\times 10^{-16}$. On validation, lag 3 also matched the sum over 16 paths starting at each target. The later evaluation checked that lag 0 reproduces filtering, full smoothing agrees with filtering at the sequence endpoint, and truncating after a fixed lag leaves the estimate at the checked target unchanged. The forward pass costs $O(nK^2)$ for $K$ states. Direct fixed-lag smoothing costs $O(nLK^2)$, with $K=2$ here.
+
+## Development validation
+
+| Method | Brier | Correct | Misses | False alarms |
+|:--|--:|--:|--:|--:|
+| GDA | 0.029283 | 1,952 | 4 | 55 |
+| Filtering | 0.030925 | 1,946 | 3 | 62 |
+| Lag 3 | 0.029935 | 1,950 | 2 | 59 |
+
+: Initial validation comparison using temperature, light and CO$_2$ on 2,011 shared targets.
+
+In the common 2,011-target comparison with light, lag 3 reduced the Brier score by 0.00099 relative to filtering and corrected four net classifications. GDA had the lowest overall Brier score. On the common 2,004-target lag grid, removing light increased all scores. Waiting ten readings reduced Brier loss relative to filtering by about 0.00108 with light and 0.00621 without light. The smallest validation Brier score in each sensor condition came from GDA.
+
+## Later test and comparison across periods
+
+| Period and sensors | GDA | Filtering | Lag 3 | Lag 10 |
+|:--|--:|--:|--:|--:|
+| Validation, with light | 0.029385 | 0.031033 | 0.030039 | 0.029951 |
+| Validation, without light | 0.138990 | 0.162762 | 0.158842 | 0.156547 |
+| Later test, with light | 0.007654 | 0.007649 | 0.007332 | 0.007331 |
+| Later test, without light | 0.169599 | 0.211807 | 0.213267 | 0.215277 |
+
+: Selected Brier scores on the common lag grid. Each validation entry uses 2,004 targets, and each later-test entry uses 9,742 targets.
+
+With light, GDA and filtering gave nearly equal Brier scores on the later test. Lag 3 reduced Brier loss by 0.000316 relative to filtering and 0.000322 relative to GDA. At the 0.5 threshold, lag 3 made 15 misses and 59 false alarms, compared with 18 misses and 60 false alarms for GDA. Lags 3, 5 and 10 gave identical classifications and nearly equal Brier scores.
+
+Without light, waiting had the opposite effect on the later test. Brier loss rose from 0.211807 for filtering to 0.215277 for lag 10. GDA had the lowest Brier loss (0.169599) and the highest balanced accuracy (74.715\%). Lag 10 missed 130 fewer occupied readings than GDA and gave 536 more false alarms. Appendix A gives the complete later-test table. The two comparisons use different periods and fitting samples, so their difference does not isolate the effect of either change.
+
+![Brier score by number of readings waited in development validation and the later test. The dashed line is GDA and the dotted line is full smoothing. Each panel uses its own vertical scale.](figures/fig_brier.png){width=80%}
+
+## State changes and the effect of waiting
+
+At 08:45:59 on 9 February, one reading after the first validation arrival, GDA assigned 0.78 probability to occupancy, filtering assigned 0.05, and lag 3 raised the filtered probability to 0.69. The next three readings contributed a look-ahead likelihood ratio of about 47. At 08:48 the room was briefly vacant. Later readings included the next arrival and raised the lag-3 probability to 0.97, reinforcing the false alarm. Figure \ref{fig:arrival} shows both changes.
+
+The evening departure on 9 February illustrates a different error. At 18:04:59, light dropped to zero while CO$_2$ remained around 1,780 ppm. GDA, filtering and lag 3 all called the first 52 vacant readings occupied. Those readings account for 52 of GDA's 55 false alarms on the common validation targets. A temperature-and-light model strongly favoured vacancy at 18:10. In the model that also used CO$_2$, the Gaussian log likelihood ratio instead strongly favoured occupancy. This comparison is consistent with the high CO$_2$ level dominating the emission evidence. Figure \ref{fig:departure} shows the episode.
+
+In the later test, the union of windows within five readings of a state change contained 342 of the 9,742 targets. With light, lag 3 reduced the Brier score in those windows from 0.16623 for filtering to 0.16273. In the first complete departure and arrival windows on 11 February, all three methods missed the intervening three-reading vacancy. These examples show why a benefit in average probability accuracy can coexist with missed changes.
+
+# Conclusion
+
+Fixed-lag smoothing estimates occupancy at a specified target time using a forward posterior and a backward likelihood for the next $L$ readings. Our derivation and enumeration checks establish the equivalence under the fitted HMM. Whether the extra observations improve predictions depends on the data and emissions.
+
+In development validation, waiting improved the HMM relative to filtering in both sensor conditions, and GDA had lower Brier loss than the fitted HMM. In the later test with light, lag 3 gave a small improvement over both immediate methods. Without light, the benefit of waiting reversed and GDA performed best. The gain from lag 3 with light amounted to four fewer errors in 9,742 scored readings, in exchange for about three minutes before each revised estimate was available.
+
+The data cover one office, nine development validation changes and 48 later-test changes. The HMM uses constant transitions and Gaussian emissions that are independent across readings given the state path. These assumptions can make persistent signals such as CO$_2$ slow to register vacancy. The exploratory variants and ventilation exercise in Appendix C are specific to development validation. A preliminary light-only cutoff check had been made on the later file during data preparation. The reported later comparison uses the planned Gaussian models, lags and threshold and reports all settings.
+
+# Contribution of Group Members
+
+**Yuetong Guo (model and inference)** read the HMM literature and wrote the theory in Sections 2 and 3: the HMM definition, the forward recursion for filtering, the derivation and proof of fixed-lag smoothing, forward–backward smoothing, and parameter estimation from labelled data. Yuetong Guo also implemented the filtering, fixed-lag and full-smoothing functions and verified them with the worked example in Section 3.3 and by enumerating every state path on short sequences. Yuetong Guo wrote the Introduction and the Review of the Topic.
+
+**Yizhan Ma (data and experiments)** read and cleaned the three UCI files, including the timestamps and the gap between the two test files, and plotted light and CO$_2$ around arrivals and departures. Yizhan Ma implemented model fitting: the transition counts, the state means and covariances, and the multivariate Gaussian likelihood. Yizhan Ma also designed and ran the comparison of lags 0, 1, 3, 5 and 10 and full smoothing for both sensor sets on common target minutes, together with the exploratory variants and the ventilation exercise in Appendix C. Finally, Yizhan Ma implemented the scoring, produced the figures and tables, and wrote the Application section.
+
+Both members wrote the Conclusion and revised the report.
+
+# References
+
+```{=latex}
+\begin{singlespace}
+```
+
+1. L. R. Rabiner, "A tutorial on hidden Markov models and selected applications in speech recognition," *Proceedings of the IEEE*, vol. 77, no. 2, pp. 257–286, 1989, doi: 10.1109/5.18626.
+
+2. B. Schuster-Böckler and A. Bateman, "An introduction to hidden Markov models," *Current Protocols in Bioinformatics*, vol. 18, no. 1, pp. A.3A.1–A.3A.9, 2007, doi: 10.1002/0471250953.bia03as18.
+
+3. L. M. Candanedo and V. Feldheim, "Accurate occupancy detection of an office room from light, temperature, humidity and CO2 measurements using statistical learning models," *Energy and Buildings*, vol. 112, pp. 28–39, 2016, doi: 10.1016/j.enbuild.2015.11.071.
+
+4. L. M. Candanedo, V. Feldheim, and D. Deramaix, "A methodology based on hidden Markov models for occupancy detection and a case study in a low energy residential building," *Energy and Buildings*, vol. 148, pp. 327–341, 2017, doi: 10.1016/j.enbuild.2017.05.031.
+
+5. L. Candanedo, "Occupancy Detection," UCI Machine Learning Repository, 2016, doi: 10.24432/C5X01N.
+
+6. O. Cappé, E. Moulines, and T. Rydén, *Inference in Hidden Markov Models*. New York, NY, USA: Springer, 2005.
+
+7. G. W. Brier, "Verification of forecasts expressed in terms of probability," *Monthly Weather Review*, vol. 78, no. 1, pp. 1–3, 1950.
+
+8. T. Gneiting and A. E. Raftery, "Strictly proper scoring rules, prediction, and estimation," *Journal of the American Statistical Association*, vol. 102, no. 477, pp. 359–378, 2007.
+
+```{=latex}
+\end{singlespace}
+```
+
+\clearpage
+
+# Appendix A. Later-test metrics and transition windows {-}
+
+All rows in the later-test table use the same 9,742 targets, of which 2,040 are occupied and 7,702 are vacant. The false-negative (FN) rate uses occupied targets as its denominator, and the false-positive (FP) rate uses vacant targets. Balanced accuracy is the mean of the two class-specific correct classification rates.
+
+| Method | Brier | Balanced accuracy | Misses | FN rate | False alarms | FP rate |
+|:--|--:|--:|--:|--:|--:|--:|
+| GDA | 0.007654 | 99.169% | 18 | 0.882% | 60 | 0.779% |
+| Filtering | 0.007649 | 99.176% | 18 | 0.882% | 59 | 0.766% |
+| Lag 1 | 0.007492 | 99.230% | 15 | 0.735% | 62 | 0.805% |
+| Lag 3 | 0.007332 | 99.249% | 15 | 0.735% | 59 | 0.766% |
+| Lag 5 | 0.007331 | 99.249% | 15 | 0.735% | 59 | 0.766% |
+| Lag 10 | 0.007331 | 99.249% | 15 | 0.735% | 59 | 0.766% |
+| Full smoothing | 0.007331 | 99.249% | 15 | 0.735% | 59 | 0.766% |
+
+: Later test with temperature, light and CO$_2$.
+
+| Method | Brier | Balanced accuracy | Misses | FN rate | False alarms | FP rate |
+|:--|--:|--:|--:|--:|--:|--:|
+| GDA | 0.169599 | 74.715% | 762 | 37.353% | 1,018 | 13.217% |
+| Filtering | 0.211807 | 74.227% | 641 | 31.422% | 1,550 | 20.125% |
+| Lag 1 | 0.212504 | 74.276% | 639 | 31.324% | 1,550 | 20.125% |
+| Lag 3 | 0.213267 | 74.362% | 636 | 31.176% | 1,548 | 20.099% |
+| Lag 5 | 0.213926 | 74.380% | 635 | 31.127% | 1,549 | 20.112% |
+| Lag 10 | 0.215277 | 74.422% | 632 | 30.980% | 1,554 | 20.177% |
+| Full smoothing | 0.215937 | 74.653% | 626 | 30.686% | 1,541 | 20.008% |
+
+: Later test with temperature and CO$_2$.
+
+| Sensors | Method | Near Brier | Elsewhere Brier | Near FN rate | Elsewhere FN rate |
+|:--|--:|--:|--:|--:|--:|
+| With light | GDA | 0.166572 | 0.001872 | 7.692% | 0.215% |
+| With light | Filtering | 0.166230 | 0.001879 | 7.692% | 0.215% |
+| With light | Lag 3 | 0.162731 | 0.001679 | 6.044% | 0.215% |
+| Without light | GDA | 0.365309 | 0.162478 | 60.440% | 35.091% |
+| Without light | Filtering | 0.403905 | 0.204818 | 52.747% | 29.333% |
+| Without light | Lag 3 | 0.404738 | 0.206301 | 52.198% | 29.117% |
+
+: Later-test results near state changes (342 targets, 182 occupied) and elsewhere (9,400 targets, 1,858 occupied). Overlapping windows count each target once.
+
+\clearpage
+
+# Appendix B. Occupancy changes {-}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.85\linewidth]{figures/fig_validation_arrival.png}
+\caption{First arrival window in development validation. The curves are aligned to their target times. The lag-3 curve becomes available three readings later.}
+\label{fig:arrival}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.85\linewidth]{figures/fig_validation_departure.png}
+\caption{Evening departure in development validation. Shading marks true occupancy. Light drops to zero at the departure, while CO$_2$ remains elevated.}
+\label{fig:departure}
+\end{figure}
+
+\clearpage
+
+![First later-test departure and its surrounding sensor readings. The target at 15:23:59 was selected by requiring ten complete readings on either side. The same window contains the first eligible arrival at 15:27:00. The three plotted methods classified the short vacancy as occupied.](figures/fig_test_departure.png){width=82%}
+
+For the development validation arrival at 08:51 on 9 February, with light excluded, the first correct GDA classification occurred 35 readings after the change. Lag 10 first classified a target correctly 31 readings after the change. That estimate became available at reading 41, six readings later than GDA. Target delay and decision delay therefore differ even when smoothing corrects an earlier estimate.
+
+\clearpage
+
+# Appendix C. Development diagnostics and ventilation {-}
+
+## Exploratory model variants {-}
+
+| Variant | With light (GDA / filter / lag 3) | Without light (GDA / filter / lag 3) |
+|:--|--:|--:|
+| Baseline | 0.0294 / 0.0310 / 0.0300 | 0.1390 / 0.1628 / 0.1588 |
+| CO$_2$ change | 0.0336 / 0.0354 / 0.0345 | 0.1328 / 0.1487 / 0.1475 |
+| Weaker persistence | 0.0294 / 0.0292 / 0.0291 | 0.1390 / 0.1404 / 0.1413 |
+| Tempered log likelihoods | 0.0321 / 0.0332 / 0.0302 | 0.1226 / 0.1662 / 0.1639 |
+
+: Exploratory Brier scores on the 2,004 common development validation targets.
+
+Adding the change in CO$_2$ lowered Brier loss without light. With light, weaker transition persistence gave the HMM a small advantage over GDA. A temperature of 0.3 on the emission log likelihoods lowered Brier loss for GDA without light and raised it for filtering. These are exploratory comparisons on the same validation period used to select the settings.
+
+## Ventilation exercise {-}
+
+At time $t$, the two immediate rules switch on when their respective GDA or filtering probability exceeds $\tau$. The delayed-off rule switches on when filtering exceeds $\tau$. It switches off only when the current filtered probability and the lag-3 estimate for $t-3$ are both below $\tau$. Both probabilities are available at time $t$.
+
+| Sensors | Rule | $\tau=0.5$ | $\tau=0.2$ |
+|:--|--:|--:|--:|
+| With light | GDA | 4 / 55 / 9 / 59 | 2 / 60 / 7 / 68 |
+| With light | Filtering | 3 / 62 / 5 / 65 | 2 / 64 / 5 / 72 |
+| With light | Delayed-off | 3 / 64 / 5 / 67 | 2 / 66 / 5 / 74 |
+| Without light | GDA | 72 / 225 / 7 / 297 | 64 / 243 / 7 / 499 |
+| Without light | Filtering | 73 / 262 / 5 / 335 | 71 / 266 / 5 / 550 |
+| Without light | Delayed-off | 73 / 263 / 5 / 336 | 71 / 266 / 5 / 550 |
+
+: Unventilated occupied readings / wasted vacant readings / switches / cost on the full development validation period. A false positive costs one unit. A false negative costs one unit for $\tau=0.5$ and four units for $\tau=0.2$.
+
+With light, filtering switched less often than GDA and incurred a higher cost at both cost ratios in this exercise. The delayed-off rule increased idle ventilation in the evening departure. These results describe the specified cost model over this validation period.
+
+\clearpage
+
+# Appendix D. Python code {-}
+
+<https://github.com/Yuetong-yetn/sta348-occupancy-hmm>
+
+The model and inference functions are shared by the validation and later-test runs. `run_final_test.py` reads the two development CSVs, downloads the UCI archive and checks its SHA-256 checksum, predicts before loading the test labels and exports the tables and figures. Running it from the repository root writes the comparison files.
+
+```text
+python src/run_final_test.py --output results_final
+```
+
+## `src/hmm_occupancy.py` {-}
+
+```python
+"""Two-state HMM occupancy analysis: GDA (IID), filtering, fixed-lag and full smoothing.
+Usage: python hmm_occupancy.py FIT.csv EVAL.csv [OUTDIR]"""
+import sys, json, itertools
+import numpy as np, pandas as pd
+
+RIDGE, PSEUDO = 1e-4, 0.5
+
+def load(path):
+    df = pd.read_csv(path)
+    df["date"] = pd.to_datetime(df["date"])
+    return df.sort_values("date").reset_index(drop=True)
+
+def add_dco2(df, prev_co2=None):
+    d = df["CO2"].diff()
+    d.iloc[0] = 0.0 if prev_co2 is None else df["CO2"].iloc[0] - prev_co2
+    df = df.copy(); df["dCO2"] = d.values
+    return df
+
+class Model:
+    def __init__(self, fit, feats):
+        self.feats = feats
+        X = fit[feats].to_numpy(float)
+        self.m, self.s = X.mean(0), X.std(0, ddof=1)
+        Z = (X - self.m) / self.s
+        y = fit["Occupancy"].to_numpy(int)
+        self.prior = np.array([(y == 0).mean(), (y == 1).mean()])
+        self.mu, self.cov = [], []
+        for c in (0, 1):
+            Zc = Z[y == c]
+            self.mu.append(Zc.mean(0))
+            self.cov.append(np.cov(Zc, rowvar=False, ddof=1) + RIDGE * np.eye(len(feats)))
+        N = np.zeros((2, 2))
+        for a, b in zip(y[:-1], y[1:]): N[a, b] += 1
+        self.N = N
+        self.A = (N + PSEUDO) / (N + PSEUDO).sum(1, keepdims=True)
+
+    def loglik(self, df):
+        Z = (df[self.feats].to_numpy(float) - self.m) / self.s
+        out = np.empty((len(Z), 2))
+        for c in (0, 1):
+            L = np.linalg.cholesky(self.cov[c])
+            sol = np.linalg.solve(L, (Z - self.mu[c]).T)
+            d2 = (sol ** 2).sum(0)
+            out[:, c] = -0.5 * (len(self.feats) * np.log(2 * np.pi) + 2 * np.log(np.diag(L)).sum() + d2)
+        return out
+
+def norm(v): return v / v.sum(-1, keepdims=True)
+
+def infer(model, ll):
+    """Return IID, filtered posteriors and scaled emission likelihoods."""
+    E = np.exp(ll - ll.max(1, keepdims=True))
+    iid = norm(model.prior * E)
+    n = len(E); alpha = np.empty((n, 2)); q = model.prior
+    for t in range(n):
+        alpha[t] = norm(q * E[t]); q = alpha[t] @ model.A
+    return iid, alpha, E
+
+def fixed_lag(model, alpha, E, L, targets):
+    out = np.empty((targets, 2))
+    for t in range(targets):
+        beta = np.ones(2)
+        for s in range(t + L, t, -1):
+            beta = norm(model.A @ (E[s] * beta))
+        out[t] = norm(alpha[t] * beta)
+    return out
+
+def full_smooth(model, alpha, E):
+    n = len(E); beta = np.ones((n, 2))
+    for t in range(n - 2, -1, -1):
+        beta[t] = norm(model.A @ (E[t + 1] * beta[t + 1]))
+    return norm(alpha * beta)
+
+def score(p, y):
+    yhat = (p >= 0.5).astype(int)
+    return dict(brier=float(np.mean((p - y) ** 2)), correct=int((yhat == y).sum()),
+                miss=int(((yhat == 0) & (y == 1)).sum()), fa=int(((yhat == 1) & (y == 0)).sum()),
+                n=int(len(y)))
+
+def delays(p, y, L, times):
+    """For each label change, minutes from the true change until the estimate is first on the
+    correct side of 0.5 at the changed minute or later (target delay), plus L for when it is known."""
+    res = []
+    ch = [i for i in range(1, len(y)) if y[i] != y[i - 1]]
+    for k, c in enumerate(ch):
+        end = ch[k + 1] if k + 1 < len(ch) else len(y)
+        new = y[c]
+        hit = next((i for i in range(c, end) if (p[i] >= 0.5) == bool(new)), None)
+        res.append(dict(time=str(times[c]), kind="arrival" if new == 1 else "departure",
+                        spell=end - c, target_delay=None if hit is None else hit - c,
+                        decision_delay=None if hit is None else hit - c + L))
+    return res
+
+def brute_check(seed=1, n=8):
+    rng = np.random.default_rng(seed)
+    A = np.array([[0.9, 0.1], [0.2, 0.8]]); pi0 = np.array([2 / 3, 1 / 3])
+    E = rng.uniform(0.1, 1, (n, 2))
+    class M: pass
+    m = M(); m.A = A; m.prior = pi0
+    alpha = np.empty((n, 2)); q = pi0
+    for t in range(n): alpha[t] = norm(q * E[t]); q = alpha[t] @ A
+    err = 0.0
+    for L in (0, 1, 3, 5):
+        fl = fixed_lag(m, alpha, E, L, n - L)
+        for t in range(n - L):
+            w = np.zeros(2)
+            for path in itertools.product((0, 1), repeat=t + L + 1):
+                pr = pi0[path[0]] * E[0, path[0]]
+                for s in range(1, t + L + 1): pr *= A[path[s - 1], path[s]] * E[s, path[s]]
+                w[path[t]] += pr
+            err = max(err, abs(fl[t, 1] - w[1] / w.sum()))
+    return err
+
+if __name__ == "__main__":
+    fit, ev = load(sys.argv[1]), load(sys.argv[2])
+    out = sys.argv[3] if len(sys.argv) > 3 else "results"
+    import os; os.makedirs(out, exist_ok=True)
+    contiguous = (ev["date"].iloc[0] - fit["date"].iloc[-1]).total_seconds() <= 90
+    fit = add_dco2(fit); ev = add_dco2(ev, fit["CO2"].iloc[-1] if contiguous else None)
+    y = ev["Occupancy"].to_numpy(int); n = len(y); times = ev["date"].dt.strftime("%m-%d %H:%M").to_numpy()
+    sets = {"TLC": ["Temperature", "Light", "CO2"], "TC": ["Temperature", "CO2"],
+            "TLC+dCO2": ["Temperature", "Light", "CO2", "dCO2"], "TC+dCO2": ["Temperature", "CO2", "dCO2"]}
+    LAGS = [0, 1, 2, 3, 5, 10]; M10 = n - 10
+    R = {"n_eval": n, "brute_force_max_err": brute_check(), "sets": {}}
+    probs = {}
+    for name, feats in sets.items():
+        mod = Model(fit, feats); ll = mod.loglik(ev); iid, alpha, E = infer(mod, ll)
+        r = {"prior": mod.prior.tolist(), "A": mod.A.tolist(), "N": mod.N.tolist(),
+             "mu": [m.tolist() for m in mod.mu], "cov": [c.tolist() for c in mod.cov],
+             "std_mean": mod.m.tolist(), "std_sd": mod.s.tolist()}
+        P = {"IID": iid[:, 1], "Filtering": alpha[:, 1]}
+        for L in LAGS[1:]: P[f"Lag {L}"] = fixed_lag(mod, alpha, E, L, n - L)[:, 1]
+        P["Full smoothing"] = full_smooth(mod, alpha, E)[:, 1]
+        r["sweep"] = {k: score(v[:M10], y[:M10]) for k, v in P.items()}
+        r["main3"] = {k: score(P[k][:n - 3], y[:n - 3]) for k in ["IID", "Filtering", "Lag 3"]}
+        lagof = {"IID": 0, "Filtering": 0, "Full smoothing": None}
+        r["delays"] = {k: delays(v[:M10], y[:M10], lagof.get(k, int(k.split()[-1]) if k.startswith("Lag") else 0) or 0, times)
+                       for k, v in P.items()}
+        ch = [i for i in range(1, n) if y[i] != y[i - 1]]
+        near = np.array([any(0 <= i - c < 10 for c in ch) for i in range(M10)])
+        r["near_change"] = {k: dict(near=float(np.mean((v[:M10][near] - y[:M10][near]) ** 2)),
+                                    far=float(np.mean((v[:M10][~near] - y[:M10][~near]) ** 2)),
+                                    n_near=int(near.sum()),
+                                    share_near=float(((v[:M10][near] - y[:M10][near]) ** 2).sum() / ((v[:M10] - y[:M10]) ** 2).sum()))
+                            for k, v in P.items()}
+        R["sets"][name] = r; probs[name] = P
+    with open(f"{out}/results.json", "w") as f: json.dump(R, f, indent=1)
+    pd.DataFrame({f"{s}|{k}": pd.Series(v) for s, P in probs.items() for k, v in P.items()}).assign(
+        date=ev["date"], y=y).to_csv(f"{out}/probabilities.csv", index=False)
+    print("brute-force max err", R["brute_force_max_err"])
+    for s, r in R["sets"].items():
+        print("==", s)
+        for k, v in r["sweep"].items(): print(f"  {k:15s} {v}")
+        print("  main3", r["main3"])
+```
+
+## `src/run_final_test.py` {-}
+
+```python
+"""Reproduce the STA348 validation and later-test comparison."""
+
+import argparse
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+import sys
+from urllib.request import urlopen
+from zipfile import ZipFile
+
+import matplotlib
+import numpy as np
+import pandas as pd
+
+import hmm_occupancy as hmm
+
+matplotlib.use("Agg")
+import matplotlib.dates as mdates
+import matplotlib.pyplot as plt
+
+
+PROJECT = Path(__file__).resolve().parents[1]
+DATA = PROJECT / "data"
+UCI_URL = "https://archive.ics.uci.edu/static/public/357/occupancy+detection.zip"
+UCI_SHA256 = "4ae3f46aa98eedff564a9f6924d1635173e2fd2c816004342a9be93076d3a81a"
+UCI_COLUMNS = ["row_id", "date", "Temperature", "Humidity", "Light", "CO2", "HumidityRatio", "Occupancy"]
+FEATURE_SETS = {
+    "with_light": ["Temperature", "Light", "CO2"],
+    "no_light": ["Temperature", "CO2"],
+}
+LAGS = (1, 3, 5, 10)
+METHODS = ("GDA", "Filtering", *(f"Lag {lag}" for lag in LAGS), "Full smoothing")
+THRESHOLD = 0.5
+TRANSITION_RADIUS = 5
+PLOT_RADIUS = 10
+IDENTIFIERS = ["row_id", "date"]
+COLORS = {"GDA": "#146da0", "Filtering": "#b45118", "Lag 3": "#08785b"}
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def open_uci_archive(local_zip):
+    if local_zip is None:
+        with urlopen(UCI_URL, timeout=60) as response:
+            content = response.read()
+    else:
+        content = local_zip.read_bytes()
+    if hashlib.sha256(content).hexdigest() != UCI_SHA256:
+        raise ValueError("The UCI Occupancy Detection ZIP failed its SHA-256 check.")
+    return ZipFile(BytesIO(content))
+
+
+def read_uci(archive, filename, columns):
+    # The release header omits the row ID present in the first field of each record.
+    with archive.open(filename) as contents:
+        return pd.read_csv(contents, skiprows=1, names=UCI_COLUMNS, usecols=columns, parse_dates=["date"])
+
+
+def validate_sequence(frame, rows, labelled):
+    assert len(frame) == rows and labelled == ("Occupancy" in frame)
+    assert frame["row_id"].is_unique and not frame.isna().any().any()
+    assert frame["date"].diff().dropna().dt.total_seconds().between(59, 61).all()
+    assert np.isfinite(frame[FEATURE_SETS["with_light"]].to_numpy()).all()
+    if labelled:
+        assert set(frame["Occupancy"]) == {0, 1}
+    return frame
+
+
+def predict(hmm, fit, evaluation):
+    assert "Occupancy" not in evaluation
+    forecasts, parameters = {}, {}
+    for condition, features in FEATURE_SETS.items():
+        model = hmm.Model(fit, features)
+        likelihoods = model.loglik(evaluation)
+        iid, filtered, emissions = hmm.infer(model, likelihoods)
+        n = len(evaluation)
+        fixed = {
+            f"Lag {lag}": hmm.fixed_lag(model, filtered, emissions, lag, n - lag)
+            for lag in LAGS
+        }
+        offline = hmm.full_smooth(model, filtered, emissions)
+        target = n // 2
+        # Check that later observations cannot alter estimates already available.
+        for lag in (0, *LAGS):
+            stop = target + lag + 1
+            _, prefix_filter, prefix_e = hmm.infer(model, likelihoods[:stop])
+            if lag == 0:
+                np.testing.assert_allclose(filtered[target], prefix_filter[target], atol=1e-14)
+            else:
+                prefix = hmm.fixed_lag(model, prefix_filter, prefix_e, lag, target + 1)
+                np.testing.assert_allclose(fixed[f"Lag {lag}"][target], prefix[target], atol=1e-14)
+        np.testing.assert_allclose(hmm.fixed_lag(model, filtered, emissions, 0, n), filtered, atol=1e-14)
+        np.testing.assert_allclose(offline[-1], filtered[-1], atol=1e-14)
+        np.testing.assert_allclose(model.A.sum(axis=1), 1, atol=1e-14)
+        for posterior in (iid, filtered, *fixed.values(), offline):
+            assert np.isfinite(posterior).all() and ((0 <= posterior) & (posterior <= 1)).all()
+            np.testing.assert_allclose(posterior.sum(axis=1), 1, atol=1e-14)
+        result = {"GDA": iid, "Filtering": filtered, **fixed, "Full smoothing": offline}
+        forecasts[condition] = {name: posterior[:, 1] for name, posterior in result.items()}
+        parameters[condition] = {
+            "features": features,
+            "train_mean": model.m.tolist(),
+            "train_sample_sd": model.s.tolist(),
+            "initial_prior": model.prior.tolist(),
+            "transition_counts": model.N.astype(int).tolist(),
+            "transition_matrix": model.A.tolist(),
+            "gaussian_means": [mu.tolist() for mu in model.mu],
+            "gaussian_covariances": [cov.tolist() for cov in model.cov],
+        }
+    return forecasts, parameters
+
+
+def scores(hmm, probability, labels):
+    if len(labels) == 0:
+        return {key: np.nan for key in ("brier", "accuracy", "balanced_accuracy", "fn_rate", "fp_rate")} | {
+            "n": 0, "occupied": 0, "vacant": 0, "fn": 0, "fp": 0,
+        }
+    score = hmm.score(probability, labels)
+    occupied = int(labels.sum())
+    vacant = len(labels) - occupied
+    fn_rate = score["miss"] / occupied if occupied else np.nan
+    fp_rate = score["fa"] / vacant if vacant else np.nan
+    return {
+        "n": score["n"], "occupied": occupied, "vacant": vacant,
+        "brier": score["brier"], "accuracy": score["correct"] / len(labels),
+        "balanced_accuracy": 1 - (fn_rate + fp_rate) / 2,
+        "fn_rate": fn_rate, "fp_rate": fp_rate, "fn": score["miss"], "fp": score["fa"],
+    }
+
+
+def evaluate(hmm, data, forecasts):
+    n = len(data) - max(LAGS)
+    labels = data["Occupancy"].to_numpy(dtype=int)
+    switches = np.flatnonzero(labels[1:] != labels[:-1]) + 1
+    near = np.zeros(n, dtype=bool)
+    for switch in switches:
+        near[max(0, switch - TRANSITION_RADIUS):min(n, switch + TRANSITION_RADIUS + 1)] = True
+    labels = labels[:n]
+    rows, window_rows = [], []
+    for condition, estimates in forecasts.items():
+        filter_brier = scores(hmm, estimates["Filtering"][:n], labels)["brier"]
+        gda_brier = scores(hmm, estimates["GDA"][:n], labels)["brier"]
+        for method, values in estimates.items():
+            values = values[:n]
+            overall = scores(hmm, values, labels)
+            rows.append({
+                "sensor_set": condition, "method": method, **overall,
+                "brier_gain_vs_filtering": filter_brier - overall["brier"],
+                "brier_gain_vs_gda": gda_brier - overall["brier"],
+            })
+            for location, mask in (("near_change", near), ("elsewhere", ~near)):
+                window_rows.append({
+                    "sensor_set": condition, "method": method, "window": location,
+                    **scores(hmm, values[mask], labels[mask]),
+                })
+    return pd.DataFrame(rows), pd.DataFrame(window_rows), switches, near
+
+
+def build_predictions(data, forecasts):
+    columns = data[IDENTIFIERS + ["Occupancy"]].copy()
+    common_n = len(data) - max(LAGS)
+    columns["common_target"] = np.arange(len(data)) < common_n
+    columns["available_at_immediate"] = data["date"]
+    delays = {}
+    for lag in LAGS:
+        due = data["date"].shift(-lag)
+        columns[f"available_at_lag_{lag}"] = due
+        elapsed = (due - data["date"]).dt.total_seconds().iloc[:common_n]
+        delays[str(lag)] = {"min_seconds": int(elapsed.min()), "max_seconds": int(elapsed.max())}
+    columns["available_at_full_smoothing"] = data["date"].iloc[-1]
+    for condition, estimates in forecasts.items():
+        for method, probability in estimates.items():
+            columns[f"{condition}_{method.lower().replace(' ', '_')}"] = pd.Series(probability)
+    return columns, delays
+
+
+def plot_brier(test, validation, output):
+    fig, axes = plt.subplots(2, 2, figsize=(10, 6.4), layout="constrained")
+    fig.suptitle("Waiting versus Brier score", fontsize=17, fontweight="bold")
+    hmm_methods = ["Filtering", *(f"Lag {lag}" for lag in LAGS)]
+    for column, (set_name, title) in enumerate((("with_light", "Temperature, light and CO₂"), ("no_light", "Temperature and CO₂"))):
+        for row, (scores_frame, period) in enumerate(((validation, "Development validation"), (test, "Later test"))):
+            ax = axes[row, column]
+            scores = scores_frame.loc[scores_frame.sensor_set == set_name].set_index("method")
+            axis_lags = [0, *LAGS]
+            ax.plot(axis_lags, scores.loc[hmm_methods, "brier"], "o-", color="#08785b", label="HMM")
+            ax.axhline(scores.at["GDA", "brier"], color=COLORS["GDA"], linestyle="--", label="GDA")
+            ax.axhline(scores.at["Full smoothing", "brier"], color="#555f6b", linestyle=":", label="Full smoothing")
+            ax.set_title(f"{period} · {title}", fontsize=10, loc="left")
+            ax.set(xticks=axis_lags, xlabel="Readings waited (0 = filtering)", ylabel="Brier score")
+            ax.grid(axis="y", color="#d9e1ea", linewidth=0.7)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="outside lower center", ncols=3, frameon=False)
+    fig.savefig(output / "fig_brier.png", dpi=180)
+    plt.close(fig)
+
+
+def plot_windows(data, forecasts, switches, output):
+    events = {}
+    for name, state in (("arrival", 1), ("departure", 0)):
+        center = next(int(i) for i in switches if PLOT_RADIUS <= i < len(data) - max(LAGS) - PLOT_RADIUS and data["Occupancy"].iloc[i] == state)
+        window = slice(center - PLOT_RADIUS, center + PLOT_RADIUS + 1)
+        frame = data.iloc[window]
+        events[name] = {"target": str(data["date"].iloc[center]), "row_id": int(data["row_id"].iloc[center])}
+        fig, axes = plt.subplots(4, 1, figsize=(9.5, 7), sharex=True, layout="constrained", height_ratios=(1, 1, 1, 2))
+        fig.suptitle(f"Later test · First {name} with a complete window · {events[name]['target']}", fontsize=13, fontweight="bold")
+        for ax, (feature, label) in zip(axes, (("Temperature", "Temp. (°C)"), ("Light", "Light (lux)"), ("CO2", "CO₂ (ppm)"))):
+            ax.plot(frame["date"], frame[feature], color="#293e54", linewidth=1.4, marker=".")
+            ax.set_ylabel(label)
+        axes[-1].step(frame["date"], frame["Occupancy"], where="post", linewidth=2.6, color="#7c8692", label="True state")
+        for method, linestyle in (("GDA", "--"), ("Filtering", "-."), ("Lag 3", "-")):
+            axes[-1].plot(frame["date"], forecasts["with_light"][method][window], linestyle, color=COLORS[method], linewidth=1.8, label=method)
+        for ax in axes:
+            ax.axvline(data["date"].iloc[center], color="#727b86", linestyle=":", linewidth=1)
+            ax.grid(axis="y", color="#d9e1ea", linewidth=0.7)
+        axes[-1].axhline(0.5, color="#727b86", linestyle=":", linewidth=1)
+        axes[-1].set(ylabel="P(occupied)", ylim=(-0.05, 1.05), xlabel="Target time · lag 3 is available three readings later")
+        axes[-1].xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
+        axes[-1].legend(ncols=4, loc="upper center", bbox_to_anchor=(0.5, -0.35), frameon=False)
+        fig.savefig(output / f"fig_test_{name}.png", dpi=180)
+        plt.close(fig)
+    return events
+
+
+def main(output, uci_zip):
+    assert hmm.RIDGE == 1e-4 and hmm.PSEUDO == 0.5
+    assert hmm.score(np.array([THRESHOLD]), np.array([1]))["correct"] == 1
+    brute_error = hmm.brute_check()
+    assert brute_error < 1e-12
+
+    fit_csv = DATA / "datatraining_fit.csv"
+    val_csv = DATA / "datatraining_validation.csv"
+    development_fit = validate_sequence(pd.read_csv(fit_csv, parse_dates=["date"]), 6129, labelled=True)
+    validation = validate_sequence(pd.read_csv(val_csv, parse_dates=["date"]), 2014, labelled=True)
+    with open_uci_archive(uci_zip) as archive:
+        full_fit = validate_sequence(read_uci(archive, "datatraining.txt", UCI_COLUMNS), 8143, labelled=True)
+        pd.testing.assert_frame_equal(full_fit, pd.concat([development_fit, validation], ignore_index=True))
+        features = validate_sequence(read_uci(archive, "datatest2.txt", UCI_COLUMNS[:-1]), 9752, labelled=False)
+        assert full_fit["date"].iloc[-1] < features["date"].iloc[0]
+        test_forecasts, parameters = predict(hmm, full_fit, features)
+        val_forecasts, _ = predict(hmm, development_fit, validation.drop(columns="Occupancy"))
+
+        # Test labels enter only after all probability sequences have been computed.
+        labels = read_uci(archive, "datatest2.txt", IDENTIFIERS + ["Occupancy"])
+    pd.testing.assert_frame_equal(features[IDENTIFIERS], labels[IDENTIFIERS])
+    assert set(labels["Occupancy"]) == {0, 1}
+    test = features.assign(Occupancy=labels["Occupancy"])
+    test_metrics, boundary, switches, near = evaluate(hmm, test, test_forecasts)
+    val_metrics, _, _, _ = evaluate(hmm, validation, val_forecasts)
+    predictions, delays = build_predictions(test, test_forecasts)
+    assert len(test_metrics) == len(val_metrics) == 14 and len(boundary) == 28
+    assert (test_metrics.n == 9742).all() and (val_metrics.n == 2004).all()
+    output.mkdir(parents=True, exist_ok=True)
+    test_metrics.to_csv(output / "test_metrics.csv", index=False)
+    val_metrics.to_csv(output / "validation_metrics.csv", index=False)
+    boundary.to_csv(output / "test_switch_windows.csv", index=False)
+    predictions.to_csv(output / "test_predictions.csv", index=False)
+    plot_brier(test_metrics, val_metrics, PROJECT / "figures")
+    events = plot_windows(test, test_forecasts, switches, PROJECT / "figures")
+
+    meta = {
+        "uci_archive": {"url": UCI_URL, "sha256": UCI_SHA256},
+        "input_sha256": {path.relative_to(PROJECT).as_posix(): sha256(path) for path in (fit_csv, val_csv)},
+        "hmm_occupancy_py_sha256": sha256(PROJECT / "src" / "hmm_occupancy.py"),
+        "runtime": {"python": sys.version.split()[0], "numpy": np.__version__, "pandas": pd.__version__, "matplotlib": matplotlib.__version__},
+        "forecasting_uses_test_labels": False, "evaluated_methods": METHODS,
+        "threshold": THRESHOLD, "train_rows": len(full_fit), "test_rows": len(test), "common_test_targets": 9742,
+        "common_target_occupied": int(predictions.loc[predictions.common_target, "Occupancy"].sum()),
+        "test_start": str(test["date"].iloc[0]), "test_end": str(test["date"].iloc[-1]),
+        "last_common_target": str(test["date"].iloc[9741]), "test_state_changes": len(switches),
+        "near_change_radius_rows": TRANSITION_RADIUS, "near_change_targets": int(near.sum()),
+        "lag_elapsed_times": delays, "plotted_events": events, "brute_force_max_error": brute_error,
+        "model_parameters": parameters,
+    }
+    (output / "run_metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    print(test_metrics[["sensor_set", "method", "brier", "balanced_accuracy", "fn", "fp"]].to_string(index=False))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=PROJECT / "results_final")
+    parser.add_argument("--uci-zip", type=Path, help="Optional local UCI Occupancy Detection ZIP; SHA-256 is checked.")
+    options = parser.parse_args()
+    main(options.output, options.uci_zip)
+```
+
+## `src/variants.py` {-}
+
+```python
+"""Exploratory variants on validation (same 2,004 targets): dCO2 feature, weaker persistence, tempered emissions."""
+import json, numpy as np
+from pathlib import Path
+PROJECT = Path(__file__).resolve().parents[1]
+DATA, FIGURES, RESULTS = PROJECT / "data", PROJECT / "figures", PROJECT / "results_val"
+from hmm_occupancy import *
+fit, ev = load(DATA / "datatraining_fit.csv"), load(DATA / "datatraining_validation.csv")
+fit = add_dco2(fit); ev = add_dco2(ev, fit["CO2"].iloc[-1])
+y = ev["Occupancy"].to_numpy(int); n = len(y); M = n - 10
+def run(feats, g=1.0, w=1.0):
+    m = Model(fit, feats)
+    m.A = g * m.A + (1 - g) * np.outer(np.ones(2), m.prior)
+    iid, a, E = infer(m, w * m.loglik(ev)); l3 = fixed_lag(m, a, E, 3, n - 3)[:, 1]
+    return {k: score(p[:M], y[:M]) for k, p in [("IID", iid[:, 1]), ("Filtering", a[:, 1]), ("Lag 3", l3)]}
+base = {"light": ["Temperature", "Light", "CO2"], "nolight": ["Temperature", "CO2"]}
+out = {}
+for s, f in base.items():
+    out[s] = {"baseline": run(f), "dCO2": run(f + ["dCO2"]), "weak_g0.1": run(f, g=0.1), "temper_w0.3": run(f, w=0.3)}
+RESULTS.mkdir(exist_ok=True)
+json.dump(out, open(RESULTS / "variants.json", "w"), indent=1)
+for s in out:
+    for v, r in out[s].items():
+        print(s, v, " | ".join(f"{k} {r[k]['brier']:.4f} ({r[k]['correct']})" for k in r))
+```
+
+## `src/ventilation.py` {-}
+
+```python
+"""Ventilation decision rules from occupancy probabilities (scenario application).
+Cost per minute: c_FN for an occupied minute with ventilation off, c_FP for a vacant minute with it on.
+Bayes rule: ventilate iff p > tau = c_FP / (c_FP + c_FN)."""
+import json, sys, numpy as np
+from pathlib import Path
+PROJECT = Path(__file__).resolve().parents[1]
+DATA, FIGURES, RESULTS = PROJECT / "data", PROJECT / "figures", PROJECT / "results_val"
+from hmm_occupancy import *
+
+def policies(iid, filt, E, model, tau, L, n):
+    """Return on/off sequences (length n) for each rule; all rules use only data available at time t."""
+    on_iid = iid > tau
+    on_filt = filt[:, 1] > tau
+    # fast on, slow off: turn on when filtered p > tau; when on, turn off only if the filtered p < tau
+    # AND the lag-L estimate of minute t-L (available now) is also < tau
+    lagp = np.full(n, np.nan)
+    lagp[:n - L] = fixed_lag(model, filt, E, L, n - L)[:, 1]   # lagp[s] is known at time s+L
+    on_hyst = np.zeros(n, bool); state = False
+    for t in range(n):
+        if not state:
+            state = filt[t, 1] > tau
+        else:
+            s = t - L
+            confirmed_vacant = s >= 0 and lagp[s] < tau
+            state = not (filt[t, 1] < tau and confirmed_vacant)
+        on_hyst[t] = state
+    return {"IID": on_iid, "Filtering": on_filt, f"Fast on, slow off (L={L})": on_hyst}
+
+def evaluate(on, y, cfn, cfp):
+    unvent = int(((~on) & (y == 1)).sum()); waste = int((on & (y == 0)).sum())
+    switches = int((on[1:] != on[:-1]).sum())
+    return dict(unventilated=unvent, wasted=waste, switches=switches, cost=cfn * unvent + cfp * waste)
+
+def run(fit, ev, feats, ratios=(1, 4, 10), L=3):
+    m = Model(fit, feats); iid, filt, E = infer(m, m.loglik(ev))
+    y = ev["Occupancy"].to_numpy(int); n = len(y)
+    out = {}
+    for r in ratios:      # r = c_FN / c_FP, with c_FP = 1
+        tau = 1 / (1 + r)
+        P = policies(iid[:, 1], filt, E, m, tau, L, n)
+        out[str(r)] = {"tau": tau, **{k: evaluate(v, y, r, 1) for k, v in P.items()}}
+    oracle_switches = int((y[1:] != y[:-1]).sum())
+    return out, oracle_switches, n
+
+if __name__ == "__main__":
+    fit, ev = load(DATA / "datatraining_fit.csv"), load(DATA / "datatraining_validation.csv")
+    RESULTS.mkdir(exist_ok=True)
+    res = {}
+    for name, feats in [("TLC", ["Temperature", "Light", "CO2"]), ("TC", ["Temperature", "CO2"])]:
+        for L in (3, 10):
+            r, osw, n = run(fit, ev, feats, L=L); res[f"{name}_L{L}"] = r
+            print(f"== {name} L={L} (n={n}, true switches={osw})")
+            for ratio, d in r.items():
+                print(f"  ratio {ratio} tau={d['tau']:.3f}")
+                for k, v in d.items():
+                    if k != "tau": print(f"    {k:28s} {v}")
+    res["true_switches"] = osw
+    json.dump(res, open(RESULTS / "ventilation.json", "w"), indent=1)
+```
+
+## `src/make_figures.py` {-}
+
+```python
+import json, subprocess, sys, numpy as np, pandas as pd, matplotlib
+from pathlib import Path
+PROJECT = Path(__file__).resolve().parents[1]
+DATA, FIGURES, RESULTS = PROJECT / "data", PROJECT / "figures", PROJECT / "results_val"
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt, matplotlib.dates as mdates
+plt.rcParams.update({"font.size": 10, "axes.spines.top": False, "axes.spines.right": False,
+                     "axes.grid": True, "grid.color": "#E3E6EA", "grid.linewidth": 0.6,
+                     "axes.edgecolor": "#8A929C", "xtick.color": "#4A5568", "ytick.color": "#4A5568"})
+C = {"IID": "#0072B2", "Filtering": "#D55E00", "Lag 3": "#007A5E"}
+LS = {"IID": "--", "Filtering": "-.", "Lag 3": "-"}
+if not (RESULTS / "results.json").exists():
+    subprocess.run([sys.executable, str(PROJECT / "src" / "hmm_occupancy.py"), str(DATA / "datatraining_fit.csv"),
+                    str(DATA / "datatraining_validation.csv"), str(RESULTS)], check=True)
+P = pd.read_csv(RESULTS / "probabilities.csv", parse_dates=["date"])
+R = json.load(open(RESULTS / "results.json"))
+y = P["y"].to_numpy()
+
+# Figure 1: first arrival window
+i0 = next(i for i in range(10, len(y)) if y[i-1] == 0 and y[i] == 1)
+w = slice(i0 - 10, i0 + 11); t = P["date"][w]
+fig, ax = plt.subplots(figsize=(7.2, 3.0), layout="constrained")
+ax.step(t, y[w], where="post", color="#9AA3AD", lw=3, label="True state")
+for k in ["IID", "Filtering", "Lag 3"]:
+    ax.plot(t, P[f"TLC|{k}"][w], LS[k], color=C[k], lw=2, marker="o", ms=4, label=k)
+ax.axhline(0.5, color="#8A929C", lw=0.8, ls=":")
+ax.set_ylabel("P(occupied)"); ax.set_ylim(-0.05, 1.05)
+ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
+ax.set_xlabel("Target minute on 9 Feb 2015 (lag 3 is known three readings later)")
+ax.legend(ncols=4, loc="lower center", bbox_to_anchor=(0.5, 1.0), frameon=False)
+fig.savefig(FIGURES / "fig_validation_arrival.png", dpi=220); plt.close(fig)
+
+# Figure 2: lag sweep, small multiples
+keys = ["Filtering", "Lag 1", "Lag 2", "Lag 3", "Lag 5", "Lag 10", "Full smoothing"]
+xl = ["0", "1", "2", "3", "5", "10", "all"]
+fig, axs = plt.subplots(1, 2, figsize=(7.2, 2.8), layout="constrained")
+for ax, s, title in [(axs[0], "TLC", "Temperature, light, CO$_2$"), (axs[1], "TC", "Temperature, CO$_2$ (no light)")]:
+    b = [R["sets"][s]["sweep"][k]["brier"] for k in keys]
+    ax.plot(range(len(keys)), b, "-", color=C["Lag 3"], lw=2, marker="o", ms=5, label="HMM, lag L")
+    iid = R["sets"][s]["sweep"]["IID"]["brier"]
+    ax.axhline(iid, color=C["IID"], ls="--", lw=1.6, label="IID (GDA)")
+    ax.text(len(keys) - 0.9, iid, "IID", va="bottom", ha="left", color="#1F2937", fontsize=9)
+    ax.set_xticks(range(len(keys)), xl); ax.set_xlabel("Readings waited, L")
+    ax.set_title(title, fontsize=10, loc="left"); ax.set_xlim(-0.3, len(keys) - 0.3 + 0.6)
+axs[0].set_ylabel("Brier score (lower is better)")
+axs[0].legend(frameon=False, loc="upper right", fontsize=8.5)
+fig.savefig(FIGURES / "fig_lag_sweep.png", dpi=220); plt.close(fig)
+
+# Figure 3: departure, three stacked panels sharing time
+ev = pd.read_csv(DATA / "datatraining_validation.csv", parse_dates=["date"])
+m = (ev["date"] >= "2015-02-09 17:30") & (ev["date"] <= "2015-02-09 19:30")
+mp = (P["date"] >= "2015-02-09 17:30") & (P["date"] <= "2015-02-09 19:30")
+fig, axs = plt.subplots(3, 1, figsize=(7.2, 3.9), sharex=True, layout="constrained",
+                        gridspec_kw={"height_ratios": [1, 0.8, 1.2]})
+occ = ev.loc[m]
+def shade(ax):
+    on = occ["date"][occ["Occupancy"] == 1]
+    ax.axvspan(on.min(), on.max(), color="#E7EAEE", lw=0, zorder=0)
+shade(axs[0]); axs[0].plot(occ["date"], occ["CO2"], color="#14213D", lw=1.8); axs[0].set_ylabel("CO$_2$ (ppm)")
+shade(axs[1]); axs[1].plot(occ["date"], occ["Light"], color="#14213D", lw=1.8); axs[1].set_ylabel("Light (lux)")
+shade(axs[2])
+for k in ["IID", "Filtering", "Lag 3"]:
+    axs[2].plot(P["date"][mp], P[f"TLC|{k}"][mp], LS[k], color=C[k], lw=1.8, label=k)
+axs[2].axhline(0.5, color="#8A929C", lw=0.8, ls=":"); axs[2].set_ylabel("P(occupied)"); axs[2].set_ylim(-0.05, 1.05)
+axs[2].legend(ncols=3, frameon=False, loc="center left", bbox_to_anchor=(0.25, 0.3), fontsize=8.5)
+axs[0].text(occ["date"].iloc[3], occ["CO2"].min() + 20, "shaded: truly occupied", fontsize=8.5, color="#4A5568")
+axs[2].xaxis.set_major_formatter(mdates.DateFormatter("%H:%M")); axs[2].set_xlabel("9 Feb 2015 (validation data)")
+fig.savefig(FIGURES / "fig_validation_departure.png", dpi=220); plt.close(fig)
+print("ok")
+```

@@ -52,19 +52,28 @@ Details of the split and file checksums are in [`data/validation_data_manifest.j
 │   ├── verify_inference.py            Checks the inference code and analyses errors
 │   ├── plot_departure.py              Plots the largest error (a departure)
 │   ├── hmm_occupancy.py               Gaussian occupancy model and HMM inference
-│   └── run_final_test.py              Reproduces the validation and later test comparisons
+│   ├── run_final_test.py              Reproduces the validation and later test comparisons
+│   ├── variants.py                    Model variants: dCO₂ feature, weaker persistence, tempered emissions
+│   ├── ventilation.py                 Ventilation rules (fast on, slow off) and their costs
+│   └── make_figures.py                Report figures: arrival, lag sweep, departure
 ├── data/
 │   ├── datatraining_fit.csv           Development fitting split
 │   ├── datatraining_validation.csv    Development validation split
 │   └── validation_data_manifest.json  Data source, split and checksums
 ├── figures/
 │   ├── validation_probability_timeline.png
-│   └── departure_error.png
+│   ├── departure_error.png
+│   ├── fig_validation_arrival.png
+│   ├── fig_lag_sweep.png
+│   ├── fig_validation_departure.png
+│   ├── fig_brier.png                  Brier score by lag (run_final_test.py)
+│   ├── fig_test_arrival.png           Later-test arrival window (run_final_test.py)
+│   └── fig_test_departure.png         Later-test departure window (run_final_test.py)
 └── docs/
     └── validation_run.md              Details of the validation run
 ```
 
-The plotting scripts write their figures to `figures/`. `run_final_test.py` writes to `results_final/` (git-ignored).
+All scripts write their figures to `figures/`. `run_final_test.py` writes its tables and metadata to `results_final/`, and the report scripts write to `results_val/`. Both output folders are git-ignored.
 
 ## Getting started
 
@@ -81,6 +90,18 @@ python src/plot_departure.py             # departure error figure
 
 Run the commands from the project root. On Windows, use `py` in place of `python`.
 
+## Report analyses (Appendix C)
+
+These scripts need NumPy, pandas and Matplotlib (`python -m pip install -r requirements-final-test.txt`). They use only the two development CSVs.
+
+```bash
+python src/variants.py       # model variants on validation -> results_val/variants.json
+python src/ventilation.py    # ventilation rules at cost ratios 1, 4, 10 -> results_val/ventilation.json
+python src/make_figures.py   # report figures -> figures/fig_*.png
+```
+
+`make_figures.py` runs `hmm_occupancy.py` first if `results_val/results.json` is missing. Delete `results_val/` to recompute from scratch.
+
 ## Reproduce the later test
 
 From the repository root, install the evaluation dependencies and run the comparison.
@@ -92,7 +113,7 @@ python src/run_final_test.py
 
 The script downloads the [UCI Occupancy Detection ZIP](https://archive.ics.uci.edu/static/public/357/occupancy+detection.zip) and verifies its SHA-256 checksum. To use a local copy of the same ZIP, pass `--uci-zip /path/to/occupancy+detection.zip`. The two development CSVs are already in the repository.
 
-The later test refits on all 8,143 rows of `datatraining.txt` and uses the first 9,742 common targets in `datatest2.txt`. GDA, filtering, lags 1, 3, 5 and 10, and full smoothing are evaluated with and without light. The script predicts before loading the test labels for scoring. It writes metrics, predictions with output availability times, plots, and run metadata to `results_final/` by default. Use `--output` to set another destination.
+The later test refits on all 8,143 rows of `datatraining.txt` and uses the first 9,742 common targets in `datatest2.txt`. GDA, filtering, lags 1, 3, 5 and 10, and full smoothing are evaluated with and without light. The script predicts before loading the test labels for scoring. It writes metrics, predictions with output availability times, and run metadata to `results_final/` by default; use `--output` to set another destination. The plots go to `figures/fig_brier.png`, `figures/fig_test_arrival.png` and `figures/fig_test_departure.png`.
 
 ## Results so far
 

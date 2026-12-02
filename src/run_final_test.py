@@ -194,7 +194,7 @@ def plot_brier(test, validation, output):
             ax.grid(axis="y", color="#d9e1ea", linewidth=0.7)
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside lower center", ncols=3, frameon=False)
-    fig.savefig(output / "brier_by_lag.png", dpi=180)
+    fig.savefig(output / "fig_brier.png", dpi=180)
     plt.close(fig)
 
 
@@ -220,7 +220,7 @@ def plot_windows(data, forecasts, switches, output):
         axes[-1].set(ylabel="P(occupied)", ylim=(-0.05, 1.05), xlabel="Target time · lag 3 is available three readings later")
         axes[-1].xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
         axes[-1].legend(ncols=4, loc="upper center", bbox_to_anchor=(0.5, -0.35), frameon=False)
-        fig.savefig(output / f"test_{name}.png", dpi=180)
+        fig.savefig(output / f"fig_test_{name}.png", dpi=180)
         plt.close(fig)
     return events
 
@@ -258,8 +258,8 @@ def main(output, uci_zip):
     val_metrics.to_csv(output / "validation_metrics.csv", index=False)
     boundary.to_csv(output / "test_switch_windows.csv", index=False)
     predictions.to_csv(output / "test_predictions.csv", index=False)
-    plot_brier(test_metrics, val_metrics, output)
-    events = plot_windows(test, test_forecasts, switches, output)
+    plot_brier(test_metrics, val_metrics, PROJECT / "figures")
+    events = plot_windows(test, test_forecasts, switches, PROJECT / "figures")
 
     meta = {
         "uci_archive": {"url": UCI_URL, "sha256": UCI_SHA256},
