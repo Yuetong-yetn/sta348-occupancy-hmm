@@ -35,7 +35,8 @@ Each method is run with all three sensors and with temperature and CO₂ only. M
 | --- | --- | ---: | --- |
 | Fit | `datatraining.txt`, before the cutoff | 6,129 | 2015-02-04 17:51 to 2015-02-08 23:58 |
 | Validation | `datatraining.txt`, from the cutoff | 2,014 | 2015-02-09 00:00 to 2015-02-10 09:33 |
-| Final test | `datatest.txt`, `datatest2.txt` | not used yet | |
+| Final fit | All of `datatraining.txt` | 8,143 | 2015-02-04 to 2015-02-10 |
+| Later test | `datatest2.txt` | 9,752 | 2015-02-11 to 2015-02-18 |
 
 Details of the split and file checksums are in [`Data/validation_data_manifest.json`](Data/validation_data_manifest.json).
 
@@ -51,6 +52,9 @@ Details of the split and file checksums are in [`Data/validation_data_manifest.j
     ├── plot_validation_timeline.py    Plots predictions around the first arrival
     ├── verify_inference.py            Checks the inference code and analyses errors
     ├── plot_departure.py              Plots the largest error (a departure)
+    ├── hmm_occupancy.py               Gaussian occupancy model and HMM inference
+    ├── run_final_test.py              Reproduces the validation and later test comparisons
+    ├── requirements-final-test.txt    Dependencies for the later test
     ├── validation_probability_timeline.png
     ├── departure_error.png
     ├── validation_data_manifest.json  Data source, split and checksums
@@ -74,6 +78,19 @@ python Data/plot_departure.py              # departure error figure
 
 Run the commands from the project root. On Windows, use `py` in place of `python`.
 
+## Reproduce the later test
+
+From the repository root, install the evaluation dependencies and run the comparison.
+
+```bash
+python -m pip install -r Data/requirements-final-test.txt
+python Data/run_final_test.py
+```
+
+The script downloads the [UCI Occupancy Detection ZIP](https://archive.ics.uci.edu/static/public/357/occupancy+detection.zip) and verifies its SHA-256 checksum. To use a local copy of the same ZIP, pass `--uci-zip /path/to/occupancy+detection.zip`. The two development CSVs are already in the repository.
+
+The later test refits on all 8,143 rows of `datatraining.txt` and uses the first 9,742 common targets in `datatest2.txt`. GDA, filtering, lags 1, 3, 5 and 10, and full smoothing are evaluated with and without light. The script predicts before loading the test labels for scoring. It writes metrics, predictions with output availability times, plots, and run metadata to `results_final/` by default. Use `--output` to set another destination.
+
 ## Results so far
 
 Validation results with temperature, light and CO₂ (2,011 shared minutes):
@@ -91,16 +108,18 @@ Validation results with temperature, light and CO₂ (2,011 shared minutes):
 
 See [`midterm_presentation.md`](midterm_presentation.md) for details.
 
+On the later test, with light, lag 3 lowered the Brier score from 0.007654 for GDA to 0.007332 and made 74 errors instead of 78. Without light, GDA gave the lowest Brier score (0.169599). HMM Brier loss rose from 0.211807 for filtering to 0.215277 for lag 10.
+
 ## Status
 
 - [x] Data split, standardisation and model fitting
 - [x] Current-reading, decide-now and wait-3-minutes methods
 - [x] Verification of the inference code
 - [x] Error analysis and first figures
-- [ ] Temperature + CO₂ only comparison
-- [ ] Full comparison over L = 0, 1, 3, 5, 10 and around arrivals and departures
+- [x] Temperature + CO₂ only comparison
+- [x] Full comparison over L = 0, 1, 3, 5, 10 and around arrivals and departures
 - [ ] Ventilation rule: switch on fast, switch off after waiting
-- [ ] Final results on the two test files
+- [x] Later test results on `datatest2.txt`
 - [ ] Report (R Markdown) and presentation
 
 ## References
